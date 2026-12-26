@@ -28,6 +28,32 @@
 
 ## Не выпущено
 
+### 🧪 Обновлены проверки — 90 задач
+
+Проверки строже держатся условия: спрашивают и то, что оно обещало, а раньше не проверялось. Если ваше решение проходило,
+отправьте его ещё раз. В задачах, где пишут тест, провал называет только номер неверной реализации.
+
+`AirCode0018`, `AirCode0020`, `AirCode0023`, `AirMind0003`, `AirMind0004`, `AirMind0007`, `AirMind0008`,
+`AirMind0009`, `AirMind0010`, `AirMind0011`, `AirMind0013`, `AirMind0014`, `AirMind0015`, `AirMind0018`,
+`AirMind0021`, `AirMind0022`, `AirMind0023`, `AirMind0025`, `AirMind0032`, `AirMind0035`, `AirMind0042`,
+`AucCode0023`, `AucCode0027`, `AucCode0032`, `AucCode0034`, `AucCode0036`, `AucCode0046`, `AucMind0005`,
+`AucMind0006`, `AucMind0012`, `AucMind0013`, `AucMind0015`, `AucMind0021`, `AucMind0023`, `AucMind0024`,
+`AucMind0026`, `AucMind0028`, `AucMind0036`, `AucMind0038`, `AucMind0040`, `AucMind0042`, `AucMind0044`,
+`AucMind0048`, `AucMind0059`, `AucMind0063`, `AucMind0064`, `AucMind0065`, `AucMind0066`, `StoCode0022`,
+`StoCode0024`, `StoCode0028`, `StoCode0031`, `StoCode0033`, `StoMind0003`, `StoMind0005`, `StoMind0007`,
+`StoMind0012`, `StoMind0016`, `StoMind0019`, `StoMind0021`, `StoMind0022`, `StoMind0026`, `StoMind0031`,
+`StoMind0037`, `StoMind0038`, `StoMind0059`, `SupCode0014`, `SupCode0018`, `SupCode0024`, `SupMind0006`,
+`SupMind0007`, `SupMind0008`, `SupMind0010`, `SupMind0011`, `SupMind0023`, `SupMind0024`, `SupMind0025`,
+`SupMind0026`, `SupMind0027`, `SupMind0028`, `SupMind0029`, `SupMind0030`, `SupMind0034`, `SupMind0036`,
+`SupMind0038`, `SupMind0040`, `SupMind0042`, `SupMind0044`, `SupMind0054`, `SupMind0055`.
+
+### ✏️ Уточнено условие — 12 задач
+
+Требования прежние, стало меньше места для догадок.
+
+`AirMind0008`, `AucCode0046`, `AucMind0003`, `AucMind0042`, `AucMind0051`, `StoCode0036`, `StoMind0024`,
+`StoMind0037`, `SupMind0011`, `SupMind0046`, `SupMind0047`, `SupMind0055`.
+
 ### 🔑 Клиент кузницы 0.3.0 — один компьютер, один ключ
 
 - Войти — один раз на компьютере: `./hammerhall login`. Ключ работает во всех кузнях этого компьютера: `login` в другой

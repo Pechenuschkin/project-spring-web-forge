@@ -14,6 +14,7 @@ public final class TicketJournal {
     private final CallLog log;
     private final TicketStore store;
     private final AtomicReference<Runnable> meanwhile = new AtomicReference<>();
+    private final AtomicReference<Runnable> meanwhileOfTicket = new AtomicReference<>();
 
     TicketJournal(CallLog log, TicketStore store) { this.log = log; this.store = store; }
 
@@ -22,6 +23,9 @@ public final class TicketJournal {
 
     /** Для проверки: действие внутри следующего {@link #after} — выборка сделана, ответ ещё не отдан. Срабатывает один раз. */
     public void duringNextRead(Runnable action) { meanwhile.set(action); }
+
+    /** Для проверки: то же для следующего {@link #ofTicket}. */
+    public void duringNextTicketRead(Runnable action) { meanwhileOfTicket.set(action); }
 
     /** До {@code limit} событий всех заявок с номером больше {@code afterSeq}, по номеру. */
     public List<TicketEvent> after(long afterSeq, int limit) {
@@ -35,7 +39,10 @@ public final class TicketJournal {
     /** До {@code limit} событий одной заявки с номером больше {@code afterSeq}, по номеру. */
     public List<TicketEvent> ofTicket(long ticket, long afterSeq, int limit) {
         log.add("ticket-events " + ticket + " " + afterSeq + " " + limit);
-        return store.events(e -> e.ticket() == ticket, afterSeq, limit);
+        List<TicketEvent> found = store.events(e -> e.ticket() == ticket, afterSeq, limit);
+        Runnable action = meanwhileOfTicket.getAndSet(null);
+        if (action != null) action.run();
+        return found;
     }
 
     /** Номер последнего события; событий нет — 0. Дёшево. */
