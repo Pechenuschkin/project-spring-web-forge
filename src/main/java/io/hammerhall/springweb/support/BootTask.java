@@ -1,5 +1,6 @@
 package io.hammerhall.springweb.support;
 
+import jakarta.servlet.ServletContext;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,23 +22,30 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationImportSelector;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.http.converter.autoconfigure.ServerHttpMessageConvertersCustomizer;
 import org.springframework.boot.web.context.servlet.AnnotationConfigServletWebApplicationContext;
-import org.springframework.boot.web.context.servlet.ApplicationServletEnvironment;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcProperties;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.boot.webmvc.test.autoconfigure.SpringBootMockMvcBuilderCustomizer;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
+import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.annotation.AnnotationAttributes;
 import org.springframework.core.annotation.MergedAnnotations;
 import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.ConfigurablePropertyResolver;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.DefaultResourceLoader;
@@ -51,6 +59,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.context.ConfigurableWebApplicationContext;
+import org.springframework.web.context.support.StandardServletEnvironment;
 
 /**
  * Помощник закрытых тестов: веб-приложение Spring Boot из вложенных классов задачи — без порта, без сети и без диска.
@@ -322,7 +331,7 @@ public final class BootTask implements AutoCloseable {
         }
 
         private BootTask launch(ProjectFiles.Resources resources, Plan plan) {
-            Environment environment = new Environment();
+            Environment environment = new Environment(Map.of(), null);
             if (!this.environment.isEmpty()) {
                 environment.getPropertySources().addLast(new SystemEnvironmentPropertySource(
                         StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, Map.copyOf(this.environment)));
@@ -333,8 +342,6 @@ public final class BootTask implements AutoCloseable {
                 traffic.attach(context.getEnvironment());
                 context.getBeanFactory().registerSingleton("bootTaskTraffic", traffic);
             });
-            List<String> arguments = new ArrayList<>(this.arguments);
-            arguments.add("--spring.config.location=optional:classpath:/");       // настройки — только из файлов проекта, не с диска
             ConfigurableApplicationContext context;
             try {
                 context = application.run(arguments.toArray(String[]::new));
@@ -390,14 +397,43 @@ public final class BootTask implements AutoCloseable {
         application.setLogStartupInfo(false);
         application.setRegisterShutdownHook(false);
         application.setApplicationContextFactory(type -> new AnnotationConfigServletWebApplicationContext(new LockedBeanFactory()));
-        application.addInitializers((ConfigurableApplicationContext context) -> {
-            SettingsGuard.checkEnvironment(context.getEnvironment());
+        application.addListeners(new BeforeFiles());
+        List<ApplicationContextInitializer<?>> initializers = new ArrayList<>();
+        initializers.add(new Step(Ordered.HIGHEST_PRECEDENCE, context -> {
+            checkSettings(context);
             if (context instanceof ConfigurableWebApplicationContext web && web.getServletContext() == null) {
-                web.setServletContext(new MockServletContext(new NoWebFiles()));
+                web.setServletContext(noWebFiles());
             }
             isolate(context, plan);
-        });
+        }));
+        initializers.addAll(application.getInitializers());
+        initializers.add(new Step(Ordered.LOWEST_PRECEDENCE, BootTask::checkSettings));
+        application.setInitializers(initializers);
         return application;
+    }
+
+    /** Шаг подготовки на своём месте: Boot расставляет их по порядку, а не так, как их добавили. */
+    private record Step(int order, ApplicationContextInitializer<ConfigurableApplicationContext> action)
+            implements ApplicationContextInitializer<ConfigurableApplicationContext>, Ordered {
+        @Override public int getOrder() { return order; }
+        @Override public void initialize(ConfigurableApplicationContext context) { action.initialize(context); }
+    }
+
+    /** Сторож аргументов и переменных запуска — раньше, чем Boot начнёт читать файлы. */
+    private static final class BeforeFiles implements ApplicationListener<ApplicationEnvironmentPreparedEvent>, Ordered {
+        @Override public int getOrder() { return Ordered.HIGHEST_PRECEDENCE; }
+
+        @Override
+        public void onApplicationEvent(ApplicationEnvironmentPreparedEvent event) {
+            SettingsGuard.sources(event.getEnvironment()).ownFirst();     // сильнее аргументов: их Boot поставил выше
+            SettingsGuard.checkSources(event.getEnvironment());
+        }
+    }
+
+    /** Настройки готового окружения: имена и значения всех источников. */
+    private static void checkSettings(ConfigurableApplicationContext context) {
+        SettingsGuard.checkSources(context.getEnvironment());
+        SettingsGuard.checkEnvironment(context.getEnvironment());
     }
 
     /** Типы, в которые Spring не превращает строки, — список {@link WebTask}, кроме URI: адрес партнёра — обычная настройка. */
@@ -417,7 +453,7 @@ public final class BootTask implements AutoCloseable {
         plan.beans().forEach(beans::registerSingleton);
         // SpEL выключается первым шагом старта: раньше контейнер включил бы его снова. Закрыто и выражение из настройки,
         // подставленной в @Value("${…}"), — его сканер не видит.
-        context.addBeanFactoryPostProcessor(new NoExpressions());
+        context.addBeanFactoryPostProcessor(new NoExpressions(context));
     }
 
     /**
@@ -439,15 +475,19 @@ public final class BootTask implements AutoCloseable {
             "org.springframework.boot.autoconfigure.ssl.", "org.springframework.boot.autoconfigure.admin.",
             "org.springframework.boot.autoconfigure.jmx.", "org.springframework.boot.tomcat.");
 
-    private static final class NoExpressions implements BeanDefinitionRegistryPostProcessor {
+    private record NoExpressions(ConfigurableApplicationContext context) implements BeanDefinitionRegistryPostProcessor {
         @Override
         public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) {
             ((ConfigurableListableBeanFactory) registry).setBeanExpressionResolver(null);
         }
 
-        /** Когда все определения уже есть: @Import и ImportSelector решения могли назвать то, чего список проверки не даёт. */
+        /**
+         * Когда все определения уже есть: @Import и ImportSelector решения могли назвать то, чего список проверки не даёт.
+         * Тогда же сторож ещё раз читает настройки: конфигурации решения уже разобраны.
+         */
         @Override
         public void postProcessBeanFactory(ConfigurableListableBeanFactory beans) {
+            checkSettings(context);
             for (String name : beans.getBeanDefinitionNames()) {
                 String type = beans.getBeanDefinition(name).getBeanClassName();
                 if (type != null && CLOSED_TYPES.stream().anyMatch(type::startsWith)) {
@@ -472,16 +512,40 @@ public final class BootTask implements AutoCloseable {
         }
     }
 
-    /** Окружение приложения без переменных среды и свойств машины. */
-    static final class Environment extends ApplicationServletEnvironment {
+    /** Окружение приложения без переменных среды и свойств машины. Источники — под присмотром: {@link GuardedSources}. */
+    static final class Environment extends StandardServletEnvironment {
+
+        /**
+         * @param own         закрытые настройки, которые ставит сам помощник, — сверх общих
+         * @param annotations настройки, которые Boot собрал из аннотаций теста среза; {@code null} — теста нет
+         */
+        Environment(Map<String, Object> own, PropertySource<?> annotations) {
+            super(new GuardedSources());
+            ((GuardedSources) getPropertySources()).belongTo(this, annotations);
+            Map<String, Object> settings = new LinkedHashMap<>(own);
+            settings.put("spring.config.location", "optional:classpath:/");       // настройки — только из файлов проекта, не с диска
+            getPropertySources().addFirst(new GuardedSources.Own(settings));
+        }
+
         @Override
-        protected void customizePropertySources(org.springframework.core.env.MutablePropertySources sources) {
+        protected void customizePropertySources(MutablePropertySources sources) {
             // ни systemProperties, ни systemEnvironment: решение видит только своё и то, что дала проверка
         }
 
         @Override public Map<String, Object> getSystemEnvironment() { return Map.of(); }
         @Override public Map<String, Object> getSystemProperties() { return Map.of(); }
+
+        // Как у приложения Boot: профили называет Boot, а не само окружение; имена настроек — свободной записью.
+        @Override protected String doGetActiveProfilesProperty() { return null; }
+        @Override protected String doGetDefaultProfilesProperty() { return null; }
+
+        @Override
+        protected ConfigurablePropertyResolver createPropertyResolver(MutablePropertySources sources) {
+            return ConfigurationPropertySources.createPropertyResolver(sources);
+        }
     }
+
+    static ServletContext noWebFiles() { return new MockServletContext(new NoWebFiles()); }
 
     /** Папки веб-приложения нет — как у запущенного jar. Иначе {@code GET /application.yml} отдал бы файл настроек. */
     private static final class NoWebFiles extends DefaultResourceLoader {
